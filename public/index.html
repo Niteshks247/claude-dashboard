@@ -1,0 +1,353 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Claude Dashboard</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: #f7f7f4; --fg: #1d1d1b; --muted: #6a6a64; --line: #deded8; --field: #fff;
+  --red-bg: #fdecea; --red-line: #e8aaa2; --red: #b3261e;
+  --blue-bg: #e9f0fd; --blue-line: #adc4ef; --blue: #1c56ad;
+  --green-bg: #e7f4ea; --green-line: #a9d4b4; --green: #1d7438;
+  --grey-bg: #efefeb; --grey-line: #d9d9d3; --grey: #6a6a64;
+  --violet-bg: #f0eafc; --violet-line: #c9b6ee; --violet: #5b35a8;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #151514; --fg: #ecece8; --muted: #9c9c95; --line: #33332f; --field: #1f1f1d;
+    --red-bg: #381b19; --red-line: #7c3b35; --red: #ff9d92;
+    --blue-bg: #17253d; --blue-line: #30508a; --blue: #93bbff;
+    --green-bg: #152e1e; --green-line: #2d6a43; --green: #82d89c;
+    --grey-bg: #20201e; --grey-line: #383834; --grey: #9c9c95;
+    --violet-bg: #251b3a; --violet-line: #50398a; --violet: #c4a8ff;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+header { position: sticky; top: 0; z-index: 1; background: var(--bg); border-bottom: 1px solid var(--line); padding: 10px 16px; display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
+.counts { display: flex; gap: 14px; font-weight: 600; margin-right: auto; white-space: nowrap; }
+.counts span::before { content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; background: currentColor; }
+.c-needs_input { color: var(--red); } .c-working { color: var(--blue); } .c-done { color: var(--green); }
+.counts .zero { color: var(--muted); font-weight: 400; }
+.tools { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
+input[type=search], select, .edit { font: inherit; color: var(--fg); background: var(--field); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; }
+input[type=search] { width: 150px; }
+label { display: flex; gap: 5px; align-items: center; color: var(--muted); white-space: nowrap; cursor: pointer; }
+#conn, #err { color: var(--red); font-weight: 600; }
+main { padding: 16px; display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); align-items: start; }
+.card { border: 1px solid; border-radius: 10px; padding: 13px 15px 11px; cursor: pointer; min-width: 0; position: relative; height: 350px; display: flex; flex-direction: column; }
+.card.is-editing { height: auto; min-height: 350px; }
+.card.is-editing .body { overflow: visible; -webkit-mask-image: none; mask-image: none; }
+/* A chat at rest takes only a few lines, so the ones that want you stand out. Pinned and new ones keep the full card. */
+.card.compact { height: auto; }
+.card.compact .body { flex: none; -webkit-mask-image: none; mask-image: none; }
+.card.compact .said { display: none; }
+.card.compact .text { -webkit-line-clamp: 2; }
+.card.dragging { opacity: .4; }
+.card.drop-before { box-shadow: -4px 0 0 var(--fg); }
+.card.drop-after { box-shadow: 4px 0 0 var(--fg); }
+/* Whatever does not fit the fixed card fades out at the bottom; the full text is in each part's tooltip. */
+.body { flex: 1 1 0; min-height: 0; overflow: hidden; -webkit-mask-image: linear-gradient(#000 calc(100% - 18px), transparent); mask-image: linear-gradient(#000 calc(100% - 18px), transparent); }
+.card:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
+.s-needs_input { background: var(--red-bg); border-color: var(--red-line); --accent: var(--red); }
+.s-working { background: var(--blue-bg); border-color: var(--blue-line); --accent: var(--blue); }
+.s-done { background: var(--green-bg); border-color: var(--green-line); --accent: var(--green); }
+.s-idle, .s-not_running { background: var(--violet-bg); border-color: var(--violet-line); --accent: var(--violet); }
+/* Parked (not a chat you are on now): grey whatever its status. */
+.card.is-parked { background: var(--grey-bg); border-color: var(--grey-line); --accent: var(--grey); }
+.card:hover { border-color: var(--accent); }
+.card.is-hidden { opacity: .55; }
+/* Status changed and not clicked yet: a ring and a tag in the card's own colour. A click makes it ordinary again. */
+.card.is-new { box-shadow: 0 0 0 2px var(--accent); border-color: var(--accent); }
+.new { margin-left: 7px; padding: 0 6px; border-radius: 8px; background: var(--accent); color: var(--bg); letter-spacing: .06em; }
+.top { display: flex; justify-content: space-between; gap: 8px; font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--accent); }
+.top time { font-weight: 500; letter-spacing: 0; text-transform: none; }
+h2 { margin: 6px 0 1px; font-size: 15px; line-height: 1.3; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.orig { color: var(--muted); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.text { margin: 8px 0 0; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.said { margin: 8px 0 0; padding: 6px 9px; border-radius: 7px; background: var(--bg); border: 1px solid var(--line); }
+.said b { display: flex; justify-content: space-between; font-size: 11px; font-weight: 600; color: var(--muted); }
+.said b time { font-weight: 400; }
+.said span { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.said.claude { background: none; border-style: dashed; }
+.said:not(.claude) span { -webkit-line-clamp: 2; }
+.now { margin: 8px 0 0; font-weight: 600; color: var(--accent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.group { grid-column: 1 / -1; margin: 8px 0 -4px; font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+.group:first-child { margin-top: 0; }
+.group span { font-weight: 400; letter-spacing: 0; text-transform: none; }
+.quiet { margin: 6px 0 0; color: var(--red); font-weight: 600; }
+.note { margin: 6px 0 0; padding-left: 8px; border-left: 2px solid var(--accent); color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
+.meta { flex: none; margin-top: 10px; color: var(--muted); font-size: 11.5px; display: flex; flex-wrap: wrap; gap: 2px 6px; min-width: 0; }
+.meta span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.meta a { color: inherit; flex: none; }
+.acts { display: none; position: absolute; right: 6px; bottom: 5px; gap: 2px; }
+.card:hover .acts, .card:focus-within .acts { display: flex; }
+.acts button { font: inherit; font-size: 11.5px; color: var(--muted); background: var(--bg); border: 1px solid var(--line); border-radius: 5px; padding: 1px 7px; cursor: pointer; }
+.acts button:hover, .acts button[aria-pressed=true] { color: var(--fg); border-color: var(--accent); }
+.edit { width: 100%; margin-top: 5px; }
+textarea.edit { resize: vertical; min-height: 54px; }
+#empty { grid-column: 1 / -1; text-align: center; color: var(--muted); padding: 48px 16px; }
+#empty b { display: block; color: var(--fg); font-size: 15px; margin-bottom: 4px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="counts" id="counts" aria-live="polite"></div>
+  <span id="conn" hidden>Disconnected, retrying…</span>
+  <span id="err" role="alert" hidden></span>
+  <div class="tools">
+    <input type="search" id="q" placeholder="Search chats" aria-label="Search chats">
+    <select id="sort" aria-label="Sort by">
+      <option value="status">Sort: status</option>
+      <option value="recent">Sort: recent</option>
+      <option value="name">Sort: name</option>
+      <option value="account">Sort: account</option>
+      <option value="manual">Sort: my order</option>
+    </select>
+    <label><input type="checkbox" id="showIdle"> <span id="idleLabel">Show parked</span></label>
+    <label id="hiddenWrap" hidden><input type="checkbox" id="showHidden"> <span id="hiddenLabel">Show hidden</span></label>
+    <label title="Put chats under a heading for each project folder"><input type="checkbox" id="group"> Group by project</label>
+    <label title="A notification when a chat in play stops working or starts waiting for you, whether or not this page is open"><input type="checkbox" id="notify"> Notify</label>
+  </div>
+</header>
+<main id="grid"></main>
+<script src="/shared.js"></script>
+<script>
+'use strict';
+const $ = (id) => document.getElementById(id);
+
+let data = { sessions: [], settings: { showIdle: false, showHidden: false, sort: 'status', notify: false, group: false, order: [] } };
+let dragging = null;     // id of the card being dragged; the list is not redrawn under it
+let editing = null;      // {id, field} while an inline nickname/note editor is open
+let lastHtml = '';
+
+const MODES = { default: 'asks first', acceptEdits: 'accepts edits', plan: 'plan mode', auto: 'auto', bypassPermissions: 'bypass' };
+const model = (m) => m.replace(/^claude-/, '').replace(/-(\d+)-(\d+)$/, ' $1.$2').replace(/\[.*$/, '');
+const folder = (p) => p.split('/').filter(Boolean).pop() || '';
+
+function ago(ts) {
+  if (!ts) return '';
+  const m = Math.floor((Date.now() - ts) / 60000);
+  if (m < 1) return 'now';
+  if (m < 60) return m + 'm';
+  if (m < 1440) return Math.floor(m / 60) + 'h';
+  return Math.floor(m / 1440) + 'd';
+}
+
+let errTimer = null;
+function fail(e) {
+  $('err').textContent = e.message || 'Something went wrong';
+  $('err').hidden = false;
+  clearTimeout(errTimer);
+  errTimer = setTimeout(() => { $('err').hidden = true; }, 6000);
+}
+
+function api(method, path, body) {
+  return fetch(path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) })
+    .then((r) => { if (!r.ok) return r.json().then((j) => Promise.reject(new Error(j.error))); })
+    .catch(fail);
+}
+
+const visible = () => shownChats(data, $('q').value.trim().toLowerCase());
+
+function card(s) {
+  const ed = editing && editing.id === s.id ? editing.field : '';
+  const title = ed === 'nickname'
+    ? `<input class="edit" data-edit="nickname" maxlength="80" value="${esc(s.nickname)}" placeholder="${esc(s.title)}" aria-label="Nickname">`
+    : `<h2 title="${esc(name(s))} (double-click to rename)">${s.pinned ? '★ ' : ''}${esc(name(s))}</h2>` + (s.nickname ? `<div class="orig">${esc(s.title)}</div>` : '');
+  const note = ed === 'note'
+    ? `<textarea class="edit" data-edit="note" maxlength="500" placeholder="Note to self" aria-label="Note">${esc(s.note)}</textarea>`
+    : s.note ? `<p class="note">${esc(s.note)}</p>` : '';
+  const said = s.lastMessage
+    ? `<p class="said" title="${esc(s.lastMessage)}"><b>You<time>${ago(s.lastMessageAt)}</time></b><span>${esc(s.lastMessage)}</span></p>` : '';
+  const reply = s.lastReply
+    ? `<p class="said claude" title="${esc(s.lastReply)}"><b>Claude</b><span>${esc(s.lastReply)}</span></p>` : '';
+  const now = s.status === 'working' && s.activity ? `<p class="now" title="${esc(s.activity)}">Now: ${esc(s.activity)}</p>` : '';
+  const ctx = s.contextTokens >= 1000 ? Math.round(s.contextTokens / 1000) + 'k tokens in context' : '';
+  const details = [ctx, s.branch, s.model && model(s.model), MODES[s.permissionMode], s.completedTurns ? s.completedTurns + (s.completedTurns === 1 ? ' turn' : ' turns') : '', s.createdAt ? 'started ' + ago(s.createdAt) + (ago(s.createdAt) === 'now' ? '' : ' ago') : ''].filter(Boolean);
+  const quiet = s.quiet ? `<p class="quiet">${QUIET}</p>` : '';
+  const compact = back(s) && !ed;
+  return `<article class="card s-${s.status}${compact ? ' compact' : ''}${s.parked ? ' is-parked' : ''}${s.hidden ? ' is-hidden' : ''}${ed ? ' is-editing' : ''}${s.isNew ? ' is-new' : ''}" data-id="${esc(s.id)}" draggable="${ed ? 'false' : 'true'}" tabindex="0" aria-label="${esc((s.isNew ? 'New, ' : '') + label(s) + ': ' + name(s))}">
+<div class="top"><span>${label(s)}${s.isNew ? '<b class="new">New</b>' : ''}</span><time>${ago(s.statusSince)}</time></div>
+${title}
+<div class="body">${now}${quiet}${note}${s.statusText ? `<p class="text" title="${esc(s.statusText)}">${esc(s.statusText)}</p>` : ''}${said}${reply}</div>
+<div class="meta"><span>${esc(s.account)}</span>${s.cwd ? `<span title="${esc(s.cwd)}">· ${esc(folder(s.cwd))}</span>` : ''}${details.map((d) => `<span>· ${esc(d)}</span>`).join('')}${s.prUrl ? `<a href="${esc(s.prUrl)}" target="_blank" rel="noopener noreferrer">PR</a>` : ''}</div>
+<div class="acts">
+<button data-act="pin" aria-pressed="${s.pinned}">${s.pinned ? 'Unpin' : 'Pin'}</button>
+<button data-act="park" title="${s.parked ? 'Work on it now: it joins the chats in play' : 'Put it aside until you write in it again'}">${s.parked ? 'Bring into play' : 'Park'}</button>
+<button data-act="rename">Rename</button>
+<button data-act="note">Note</button>
+<button data-act="hide">${s.hidden ? 'Unhide' : 'Hide'}</button>
+</div></article>`;
+}
+
+function render() {
+  if (editing || dragging) return; // do not disturb an open editor or a drag; it re-renders when that ends
+  const all = data.sessions.filter((s) => !s.hidden);
+  const n = (st) => all.filter((s) => !s.parked && s.status === st).length; // parked chats are not counted: you are not on them now
+  const counts = [['needs_input', 'need input'], ['working', 'working'], ['done', 'done']]
+    .map(([st, word]) => `<span class="c-${st}${n(st) ? '' : ' zero'}">${n(st)} ${word}</span>`).join('');
+  const idleCount = all.filter(back).length;
+  const hiddenCount = data.sessions.length - all.length;
+  const list = visible();
+  const chats = (k) => `<span>· ${k} ${k === 1 ? 'chat' : 'chats'}</span>`;
+  // With "group by project": one heading per project folder, in the order its first chat appears, so the most urgent project leads.
+  const part = (items) => (data.settings.group
+    ? [...byProject(items)].map(([cwd, its]) => `<h3 class="group" title="${esc(cwd)}">${esc(folder(cwd) || 'No folder')} ${chats(its.length)}</h3>` + its.map(card).join('')).join('')
+    : items.map(card).join(''));
+  // The chats in play, then the parked ones under a heading of their own.
+  const parked = list.filter(back);
+  const cards = part(list.filter((s) => !back(s))) + (parked.length ? `<h3 class="group parked">Parked ${chats(parked.length)}</h3>` + part(parked) : '');
+  const body = list.length ? cards
+    : `<div id="empty"><b>${$('q').value.trim() ? 'No chats match' : 'Nothing needs you'}</b>${idleCount && !data.settings.showIdle ? idleCount + ' parked chats are tucked away.' : ''}</div>`;
+  const html = counts + '\u0000' + idleCount + '\u0000' + hiddenCount + '\u0000' + body;
+  if (html !== lastHtml) {
+    lastHtml = html;
+    $('counts').innerHTML = counts;
+    $('grid').innerHTML = body;
+    $('idleLabel').textContent = `Show parked (${idleCount})`;
+    $('hiddenLabel').textContent = `Show hidden (${hiddenCount})`;
+    $('hiddenWrap').hidden = !hiddenCount && !data.settings.showHidden;
+    document.title = (n('needs_input') ? `(${n('needs_input')}) ` : '') + 'Claude Dashboard';
+  }
+  $('showIdle').checked = data.settings.showIdle;
+  $('showHidden').checked = data.settings.showHidden;
+  $('notify').checked = data.settings.notify;
+  $('group').checked = data.settings.group;
+  $('sort').value = data.settings.sort;
+}
+
+const find = (el) => { const c = el.closest('.card'); return c && data.sessions.find((s) => s.id === c.dataset.id); };
+const patch = (s, body) => api('PUT', '/api/sessions/' + s.id, body);
+const setting = (body) => { Object.assign(data.settings, body); render(); api('PUT', '/api/settings', body); };
+
+function startEdit(s, field) {
+  const el = document.querySelector(`.card[data-id="${CSS.escape(s.id)}"]`);
+  if (!el) return;
+  editing = { id: s.id, field };
+  lastHtml = '';
+  el.outerHTML = card(s);
+  const input = document.querySelector('[data-edit]');
+  input.focus();
+  input.select();
+}
+
+function endEdit(input, save) {
+  if (!editing) return;
+  const { id, field } = editing;
+  editing = null;
+  const s = data.sessions.find((x) => x.id === id);
+  if (save && s && input.value.trim() !== s[field]) { s[field] = input.value.trim(); patch(s, { [field]: input.value }); }
+  render();
+}
+
+function openChat(s) {
+  if (!s) return;
+  // The click also tells the server you have seen it; a terminal chat has no window to show but is still marked seen.
+  const seen = fetch('/api/sessions/' + s.id + '/open', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+  if (s.source !== 'desktop') return void seen.catch(() => {}); // nothing to open, so no error to show
+  seen.then((r) => { if (!r.ok) return r.json().then((j) => Promise.reject(new Error(j.error))); }).catch(fail);
+}
+
+let clickTimer = null;
+$('grid').addEventListener('click', (e) => {
+  const s = find(e.target);
+  if (!s || e.target.closest('a, [data-edit]')) return;
+  const act = e.target.closest('[data-act]');
+  if (act) {
+    const a = act.dataset.act;
+    if (a === 'pin') {
+      patch(s, { pinned: !s.pinned });
+      // In "my order" a newly pinned chat takes the very first place, ahead of the chats pinned before it.
+      if (!s.pinned && data.settings.sort === 'manual') saveOrder([s.id, ...shownIds().filter((id) => id !== s.id)]);
+    }
+    else if (a === 'hide') patch(s, { hidden: !s.hidden });
+    else if (a === 'park') patch(s, { parked: !s.parked });
+    else startEdit(s, a === 'rename' ? 'nickname' : 'note');
+    return;
+  }
+  if (editing) return;
+  // Wait a beat so a double-click (rename) does not also jump to Claude.
+  clearTimeout(clickTimer);
+  clickTimer = setTimeout(() => openChat(s), 260);
+});
+$('grid').addEventListener('dblclick', (e) => {
+  const s = find(e.target);
+  if (!s || !e.target.closest('h2')) return;
+  clearTimeout(clickTimer);
+  startEdit(s, 'nickname');
+});
+$('grid').addEventListener('keydown', (e) => {
+  const input = e.target.closest('[data-edit]');
+  if (input) {
+    if (e.key === 'Escape') endEdit(input, false);
+    else if (e.key === 'Enter' && !(input.tagName === 'TEXTAREA' && e.shiftKey)) { e.preventDefault(); endEdit(input, true); }
+    return;
+  }
+  if (e.key === 'Enter' && e.target.classList.contains('card')) openChat(find(e.target));
+});
+$('grid').addEventListener('focusout', (e) => { if (e.target.matches('[data-edit]')) endEdit(e.target, true); });
+
+// Hold a card and drag it onto another to put it before (left half) or after (right half) that card.
+// The result is saved as the "my order" sort.
+const shownIds = () => [...document.querySelectorAll('.card')].map((el) => el.dataset.id);
+function saveOrder(shown) {
+  // Chats not on screen (idle, hidden, filtered out) keep their place after the ones you can see.
+  const known = new Set(data.sessions.map((s) => s.id));
+  const rest = (data.settings.order || []).filter((id) => known.has(id) && !shown.includes(id));
+  setting({ sort: 'manual', order: shown.concat(rest).slice(0, 500) });
+}
+const clearDrop = () => { for (const el of document.querySelectorAll('.drop-before, .drop-after')) el.classList.remove('drop-before', 'drop-after'); };
+function dropTarget(e) {
+  const el = e.target.closest('.card');
+  if (!dragging || !el || el.dataset.id === dragging) return null;
+  const r = el.getBoundingClientRect();
+  return { el, after: e.clientX > r.left + r.width / 2 };
+}
+$('grid').addEventListener('dragstart', (e) => {
+  const el = e.target.closest && e.target.closest('.card');
+  if (!el || editing || e.target.closest('a')) return;
+  dragging = el.dataset.id;
+  clearTimeout(clickTimer);
+  e.dataTransfer.effectAllowed = 'move';
+  e.dataTransfer.setData('text/plain', dragging);
+  setTimeout(() => el.classList.add('dragging'), 0); // after the browser has taken its drag picture
+});
+$('grid').addEventListener('dragover', (e) => {
+  const t = dropTarget(e);
+  if (!dragging) return;
+  e.preventDefault();
+  clearDrop();
+  if (t) t.el.classList.add(t.after ? 'drop-after' : 'drop-before');
+});
+$('grid').addEventListener('drop', (e) => {
+  const t = dropTarget(e);
+  if (!dragging) return;
+  e.preventDefault();
+  if (!t) return;
+  const shown = shownIds().filter((id) => id !== dragging);
+  shown.splice(shown.indexOf(t.el.dataset.id) + (t.after ? 1 : 0), 0, dragging);
+  dragging = null;
+  saveOrder(shown);
+});
+$('grid').addEventListener('dragend', () => { dragging = null; clearDrop(); lastHtml = ''; render(); });
+
+$('q').addEventListener('input', render);
+$('sort').addEventListener('change', (e) => setting({ sort: e.target.value }));
+$('showIdle').addEventListener('change', (e) => setting({ showIdle: e.target.checked }));
+$('group').addEventListener('change', (e) => setting({ group: e.target.checked }));
+$('showHidden').addEventListener('change', (e) => setting({ showHidden: e.target.checked }));
+$('notify').addEventListener('change', (e) => setting({ notify: e.target.checked }));
+
+const es = new EventSource('/events');
+es.onmessage = (e) => { data = JSON.parse(e.data); $('conn').hidden = true; render(); };
+es.onerror = () => { $('conn').hidden = false; };
+
+// Time labels: once a minute, and only while the window is actually on screen.
+setInterval(() => { if (!document.hidden) render(); }, 60000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) render(); });
+</script>
+</body>
+</html>

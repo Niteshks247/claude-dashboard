@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Claude chats</title>
+<style>
+/* The floating bar. Inside the native panel the page is see-through and the panel draws the dark glass behind it. */
+html, body { margin: 0; background: transparent; }
+html.web { background: #1c1c1e; }
+html.web body { width: auto; }
+body { width: max-content; overflow: hidden; font: 12px/1 -apple-system, BlinkMacSystemFont, sans-serif; color: rgba(255, 255, 255, .86); -webkit-user-select: none; user-select: none; cursor: default; }
+/* Never wider than the panel allows (five sixths of the screen, passed as ?max=): more chats than fit go on a further row. */
+#bar { display: inline-flex; flex-direction: column; padding: 4px; box-sizing: border-box; max-width: 100vw; }
+#chips { display: flex; flex-wrap: wrap; gap: 2px; }
+#chips hr { flex: none; width: 1px; height: 14px; margin: 5px 3px; border: 0; background: rgba(255, 255, 255, .28); }
+.chip { display: flex; align-items: center; gap: 6px; height: 24px; padding: 0 9px; border-radius: 12px; max-width: min(200px, 100%); box-sizing: border-box; }
+.chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chip i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
+.s-needs_input { --c: #ff6b5e; } .s-working { --c: #6aa9ff; } .s-done { --c: #5fd38a; } .s-idle, .s-not_running { --c: #b99cff; } .is-parked { --c: #7d7d76; }
+.chip.s-needs_input { background: rgba(255, 107, 94, .22); color: #ffd9d5; }
+/* Working but silent for a while (maybe stuck on a permission prompt): an amber dot. */
+.chip.is-quiet { --c: #f0b34a; }
+/* Parked (not a chat you are on now): grey whatever its status, and only a dot unless you pinned it. */
+.chip.is-parked, .chip.none, .chip.more { color: rgba(255, 255, 255, .5); background: none; }
+.chip.is-parked:not(.is-pinned) { padding: 0 5px; }
+.chip.is-parked:not(.is-pinned) span { display: none; }
+/* Status changed and not clicked yet: the whole chip takes its status colour (a tinted pill with an outline), the name goes bold, and the dot pulses slowly. */
+.chip.is-new { font-weight: 700; color: #fff; background: color-mix(in srgb, var(--c) 30%, transparent); box-shadow: inset 0 0 0 1.5px var(--c); }
+.chip.is-new i { box-shadow: 0 0 0 3px color-mix(in srgb, var(--c) 45%, transparent); }
+@media (prefers-reduced-motion: no-preference) {
+  .chip.is-new i { animation: pulse 1.6s ease-in-out infinite; }
+  @keyframes pulse { 50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--c) 0%, transparent); } }
+}
+.chip.hot, .chip.is-new.hot { background: rgba(255, 255, 255, .16); }
+.dots .chip { padding: 0 7px; }
+.dots .chip:not(.none, .more) span { display: none; }
+/* Takes the width of the chips instead of stretching the bar. */
+#detail { width: 0; min-width: max(100%, 280px); box-sizing: border-box; padding: 0 9px; height: 22px; line-height: 22px; font-size: 11px; color: rgba(255, 255, 255, .7); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#detail b { color: var(--c); margin-right: 4px; }
+</style>
+</head>
+<body>
+<div id="bar"></div>
+<script src="/shared.js"></script>
+<script>
+'use strict';
+const panel = window.webkit && webkit.messageHandlers && webkit.messageHandlers.size; // set inside the native panel
+const bar = document.getElementById('bar');
+let data = { sessions: [], settings: { showIdle: false, showHidden: false, sort: 'status', order: [] } };
+let hot = null;   // id of the chat under the pointer
+let note = '';    // why the last click could not open a chat
+let lastHtml = '';
+let lastSize = '';
+let lastState = '';
+const native = window.webkit && webkit.messageHandlers && webkit.messageHandlers.state;
+
+function render() {
+  const list = shownChats(data, '');
+  const all = data.settings.showIdle ? list : shownChats({ ...data, settings: { ...data.settings, showIdle: true } }, '');
+  const html = barHtml(list, hot, note, data.settings.group, all.length - list.length);
+  if (html !== lastHtml) { lastHtml = html; bar.innerHTML = html; }
+  const r = bar.getBoundingClientRect();
+  const size = { w: Math.ceil(r.width), h: Math.ceil(r.height) };
+  if (panel && JSON.stringify(size) !== lastSize) { lastSize = JSON.stringify(size); panel.postMessage(size); }
+  // The native panel builds its right-click menu from this: the chat under the pointer and the shared settings.
+  const s = data.sessions.find((c) => c.id === hot);
+  const state = JSON.stringify({ chat: s ? { id: s.id, name: name(s), title: s.title, nickname: s.nickname, pinned: s.pinned, parked: s.parked } : null, settings: data.settings });
+  if (native && state !== lastState) { lastState = state; native.postMessage(state); }
+}
+
+// Called by the panel's right-click menu. The server pushes the result back to the bar and the board alike.
+const put = (path, body) => fetch(path, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(() => {});
+function patchChat(id, body) { put('/api/sessions/' + id, body); }
+function setSetting(body) { put('/api/settings', body); }
+
+// The native panel takes the mouse itself (so the bar never steals focus) and calls these with page coordinates.
+function hover(x, y) {
+  const el = document.elementFromPoint(x, y);
+  const chip = el && el.closest('.chip[data-id]');
+  const id = chip ? chip.dataset.id : null;
+  if (id === hot) return;
+  hot = id; note = '';
+  render();
+}
+function press(x, y) {
+  const el = document.elementFromPoint(x, y);
+  if (el && el.closest('.chip.more')) return setSetting({ showIdle: true }); // "+3 parked": show them
+  hover(x, y);
+  const s = data.sessions.find((c) => c.id === hot);
+  if (!s) return;
+  // The click also tells the server you have seen it; a terminal chat has no window to show.
+  fetch('/api/sessions/' + s.id + '/open', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
+    .then((r) => (r.ok || s.source !== 'desktop' ? null : r.json().then((j) => { note = j.error || 'could not open'; render(); })))
+    .catch(() => {});
+}
+function setMode(mode) { document.body.classList.toggle('dots', mode === 'dots'); render(); }
+
+if (!panel) { // opened in a browser: the mouse works the ordinary way
+  document.documentElement.classList.add('web');
+  document.addEventListener('mousemove', (e) => hover(e.clientX, e.clientY));
+  document.addEventListener('mouseleave', () => hover(-1, -1));
+  document.addEventListener('click', (e) => press(e.clientX, e.clientY));
+}
+const query = new URLSearchParams(location.search);
+if (Number(query.get('max')) > 0) bar.style.maxWidth = Number(query.get('max')) + 'px';
+setMode(query.get('mode'));
+const es = new EventSource('/events');
+es.onmessage = (e) => { data = JSON.parse(e.data); render(); };
+</script>
+</body>
+</html>
